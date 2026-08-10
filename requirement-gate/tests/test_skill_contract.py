@@ -409,6 +409,87 @@ class SkillContractTest(unittest.TestCase):
         ):
             self.assertIn(rule, writing_section)
 
+    def test_knowledge_base_guide_contract(self) -> None:
+        content = (SKILL_DIR / "references" / "knowledge-base-guide.md").read_text(
+            encoding="utf-8"
+        )
+
+        boundary_section = _markdown_section(content, "使用边界")
+        for rule in (
+            "可选增强能力",
+            "只有用户提供、已关联或授权访问时才使用",
+            "不作为通过的前置条件",
+        ):
+            self.assertIn(rule, boundary_section)
+
+        retrieval_section = _markdown_section(content, "检索与用途")
+        self.assertIn("按需求概念检索", retrieval_section)
+        for dimension in ("产品模块", "用户角色", "业务对象", "操作动作"):
+            self.assertIn(dimension, retrieval_section)
+        for target in (
+            "已有功能与边界",
+            "角色权限",
+            "流程状态",
+            "数据来源",
+            "业务规则",
+            "历史需求",
+            "限制、风险与依赖",
+        ):
+            self.assertIn(target, retrieval_section)
+        for purpose in (
+            "发现重复功能",
+            "规则冲突",
+            "影响范围",
+            "数据与权限条件",
+            "可复用能力",
+        ):
+            self.assertIn(purpose, retrieval_section)
+
+        evidence_section = _markdown_section(content, "证据等级")
+        evidence_header, evidence_rows = _markdown_table(evidence_section)
+        self.assertEqual(evidence_header, ["优先级", "证据", "使用规则"])
+        self.assertEqual(
+            [row[1] for row in evidence_rows],
+            [
+                "当前生效的规则与权限",
+                "已确认的产品/需求文档",
+                "接口与数据结构",
+                "历史方案与会议纪要",
+                "Agent 推测",
+            ],
+        )
+        self.assertIn("推测不能当作事实", evidence_section)
+
+        conflict_section = _markdown_section(content, "冲突与结果处理")
+        self.assertIn("资料冲突时不得自行选择", conflict_section)
+        self.assertIn("列出冲突并确认", conflict_section)
+        self.assertIn("“未找到”不能据此判断能力不存在", conflict_section)
+        self.assertIn("过期资料标记风险", conflict_section)
+        self.assertIn("只展示会影响结论的资料", conflict_section)
+        for field in ("资料名", "有效性", "与结论的关系"):
+            self.assertIn(field, conflict_section)
+
+        degradation_section = _markdown_section(content, "降级处理")
+        degradation_header, degradation_rows = _markdown_table(degradation_section)
+        self.assertEqual(degradation_header, ["状态", "处理", "对结论的影响"])
+        rows_by_status = {row[0]: row for row in degradation_rows}
+        self.assertEqual(set(rows_by_status), {"未关联", "不可用", "无结果", "冲突"})
+        for status in ("未关联", "不可用", "无结果"):
+            self.assertIn("不得自动降低通过结论", rows_by_status[status][2])
+        conflict_rule = " ".join(rows_by_status["冲突"][1:])
+        for rule in (
+            "权威材料或负责人直接澄清",
+            "补充信息后通过",
+            "需要研究或验证",
+            "暂缓",
+        ):
+            self.assertIn(rule, conflict_rule)
+
+        decision_section = _markdown_section(content, "判定影响")
+        self.assertIn("已有功能完整满足", decision_section)
+        self.assertIn("新增需求判为不通过", decision_section)
+        self.assertIn("现有路径", decision_section)
+
     def test_question_playbook_rejects_mutated_priority_order(self) -> None:
         content = (SKILL_DIR / "references" / "question-playbook.md").read_text(
             encoding="utf-8"

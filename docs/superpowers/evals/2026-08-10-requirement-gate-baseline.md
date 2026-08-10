@@ -27,3 +27,13 @@ python3 -m unittest discover -s requirement-gate/tests -p 'test_skill_contract.p
 ```
 
 结果：运行 1 项测试，失败 1 项。失败发生在 `description` 必须以 `Use when` 开头的断言，生成的占位描述不满足契约；这证明测试因入口实现缺失而失败。
+
+## 契约测试 GREEN 证据
+
+运行命令：
+
+```text
+python3 -m unittest discover -s requirement-gate/tests -p 'test_skill_contract.py' -v
+```
+
+结果：`Ran 2 tests`，两个契约测试均通过，最终状态为 `OK`。

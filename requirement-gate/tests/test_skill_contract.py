@@ -99,3 +99,40 @@ class SkillContractTest(unittest.TestCase):
         self.assertIn("$requirement-gate", interface["default_prompt"])
         self.assertIn("assess", interface["default_prompt"].lower())
         self.assertIs(metadata["policy"]["allow_implicit_invocation"], True)
+
+    def test_evaluation_framework_contract(self) -> None:
+        content = (SKILL_DIR / "references" / "evaluation-framework.md").read_text(
+            encoding="utf-8"
+        )
+
+        for dimension in (
+            "问题与目标",
+            "用户与场景",
+            "价值与必要性",
+            "方案匹配度",
+            "范围与影响",
+            "关键约束与风险",
+        ):
+            self.assertIn(dimension, content)
+
+        self.assertIn("可验证性检查", content)
+        for depth in (
+            "已有产品的小型功能或优化",
+            "中型功能",
+            "新产品/新业务/大型需求",
+        ):
+            self.assertIn(depth, content)
+
+        decision_rules = (
+            "明确硬风险 → 不通过",
+            "需要研究、实验或外部验证的关键假设 → 暂缓",
+            "可直接补充的重要信息 → 补充信息后通过",
+            "满足最低标准 → 通过",
+        )
+        positions = [content.index(rule) for rule in decision_rules]
+        self.assertEqual(positions, sorted(positions), "判定规则必须按优先级排列")
+
+        self.assertIn("信息少不能单独作为不通过理由", content)
+        self.assertIn("无方案不降低结论", content)
+        self.assertIn("知识库未找到不代表不存在", content)
+        self.assertIn("不通过只允许基于明确证据", content)

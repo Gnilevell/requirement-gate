@@ -409,6 +409,38 @@ def validate_output_templates(content: str) -> None:
     assert not errors, "\n".join(errors)
 
 
+def validate_examples(content: str) -> dict[int, dict[str, str]]:
+    sections = _outer_markdown_sections(content)
+    assert len(sections) == 10, "examples must contain exactly ten cases"
+
+    case_numbers: list[int] = []
+    cases: dict[int, dict[str, str]] = {}
+    for heading, section in sections:
+        heading_match = re.fullmatch(r"案例 (\d+)：.+", heading)
+        assert heading_match is not None, f"invalid case heading: {heading}"
+        number = int(heading_match.group(1))
+        case_numbers.append(number)
+
+        raw_fields = re.findall(
+            r"^- \*\*([^*]+)\*\*：?(.+)$",
+            section,
+            flags=re.MULTILINE,
+        )
+        fields = [(field.removesuffix("："), value) for field, value in raw_fields]
+        assert len(fields) == len(dict(fields)), f"案例 {number} 字段重复"
+        cases[number] = dict(fields)
+        decision_field = "期望行为" if number == 10 else "期望结论"
+        assert set(cases[number]) == {
+            "输入",
+            decision_field,
+            "判断依据",
+            "禁止误判",
+        }, f"案例 {number} 字段不符合契约"
+
+    assert case_numbers == list(range(1, 11)), "case numbers must be 1 through 10"
+    return cases
+
+
 class SkillContractTest(unittest.TestCase):
     def test_skill_entrypoint_contract(self) -> None:
         frontmatter, body = _skill_parts()
@@ -680,41 +712,7 @@ class SkillContractTest(unittest.TestCase):
         content = (SKILL_DIR / "references" / "examples.md").read_text(
             encoding="utf-8"
         )
-        sections = _outer_markdown_sections(content)
-        expected_titles = [
-            "一句话小型搜索",
-            "虚拟形象广场提升企业工具频率",
-            "导出完整订单明细但角色与数据范围未知",
-            "普通运营查看完整身份证",
-            "知识库不可用的小型保存筛选条件",
-            "知识库资料对退款确认角色冲突",
-            "批量导出已被现有功能完整满足",
-            "门店店长每日缺货汇总替代群消息",
-            "新员工找不到最新销售材料",
-            "订单搜索与供应商合同风险预测",
-        ]
-        self.assertEqual(
-            [heading for heading, _ in sections],
-            [
-                f"案例 {number}：{title}"
-                for number, title in enumerate(expected_titles, start=1)
-            ],
-        )
-
-        cases: dict[int, dict[str, str]] = {}
-        for number, (_, section) in enumerate(sections, start=1):
-            fields = re.findall(
-                r"^- \*\*(输入|期望结论|期望行为|判断依据|禁止误判)\*\*：(.+)$",
-                section,
-                flags=re.MULTILINE,
-            )
-            self.assertEqual(len(fields), len(dict(fields)), f"案例 {number} 字段重复")
-            cases[number] = dict(fields)
-            decision_field = "期望行为" if number == 10 else "期望结论"
-            self.assertEqual(
-                set(cases[number]),
-                {"输入", decision_field, "判断依据", "禁止误判"},
-            )
+        cases = validate_examples(content)
 
         expected_decisions = {
             1: "通过",
@@ -750,7 +748,8 @@ class SkillContractTest(unittest.TestCase):
                 "禁止误判": ("信息少", "不通过", "文件格式", "异步方式"),
             },
             4: {
-                "判断依据": ("权限", "敏感数据", "硬冲突", "审核角色"),
+                "输入": ("当前生效", "本需求范围内不可调整", "隐私", "权限", "审核角色"),
+                "判断依据": ("权限", "敏感数据", "不可调整", "硬冲突", "审核角色"),
                 "禁止误判": ("脱敏", "角色调整"),
             },
             5: {
@@ -782,6 +781,33 @@ class SkillContractTest(unittest.TestCase):
             for field, terms in field_expectations.items():
                 for term in terms:
                     self.assertIn(term, cases[number][field])
+
+    def test_examples_reject_unknown_field(self) -> None:
+        content = (SKILL_DIR / "references" / "examples.md").read_text(
+            encoding="utf-8"
+        )
+        mutated_content = content.replace(
+            "- **输入**：给已有订单列表增加按订单号搜索。",
+            "- **输入**：给已有订单列表增加按订单号搜索。\n- **备注：**只用于反向验证。",
+            1,
+        )
+
+        self.assertNotEqual(mutated_content, content)
+        with self.assertRaises(AssertionError):
+            validate_examples(mutated_content)
+
+    def test_examples_allow_reworded_title_description(self) -> None:
+        content = (SKILL_DIR / "references" / "examples.md").read_text(
+            encoding="utf-8"
+        )
+        mutated_content = content.replace(
+            "## 案例 1：一句话小型搜索",
+            "## 案例 1：改写后的小型搜索标题",
+            1,
+        )
+
+        self.assertNotEqual(mutated_content, content)
+        validate_examples(mutated_content)
 
     def test_output_templates_rejects_cross_branch_second_block(self) -> None:
         content = (SKILL_DIR / "references" / "output-templates.md").read_text(

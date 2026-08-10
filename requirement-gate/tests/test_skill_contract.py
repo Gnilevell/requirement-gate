@@ -291,3 +291,97 @@ class SkillContractTest(unittest.TestCase):
                 self.assertNotEqual(mutated_content, content)
                 with self.assertRaises(AssertionError):
                     validate_evaluation_framework(mutated_content)
+
+    def test_question_playbook_contract(self) -> None:
+        content = (SKILL_DIR / "references" / "question-playbook.md").read_text(
+            encoding="utf-8"
+        )
+
+        boundary_section = _markdown_section(content, "判断边界")
+        for conclusion in ("通过", "补充信息后通过", "暂缓", "不通过"):
+            self.assertIn(conclusion, boundary_section)
+        self.assertIn("不同答案会改变上述结论", boundary_section)
+        self.assertIn("不同答案不会改变通过结论，则留给后续分析", boundary_section)
+        self.assertIn("页面、字段", boundary_section)
+        self.assertIn("不要把解决方案细节当作初筛问题", boundary_section)
+        self.assertIn("搜索采用精确还是模糊", boundary_section)
+        self.assertIn("已知的合规或数据限制", boundary_section)
+
+        discovery_section = _markdown_section(content, "发现与排序")
+        discovery_steps = re.findall(
+            r"^(\d+)\. \*\*([^*]+)\*\*：(.+)$",
+            discovery_section,
+            flags=re.MULTILINE,
+        )
+        self.assertEqual(
+            [(number, title) for number, title, _ in discovery_steps],
+            [
+                ("1", "形成候选约束"),
+                ("2", "寻找证据"),
+                ("3", "排序"),
+                ("4", "提问"),
+            ],
+        )
+        discovery_details = {title: detail for _, title, detail in discovery_steps}
+        for source in ("动作", "业务对象", "角色", "目标"):
+            self.assertIn(source, discovery_details["形成候选约束"])
+        for source in ("上下文", "已有材料", "可选知识库"):
+            self.assertIn(source, discovery_details["寻找证据"])
+        self.assertIn("结论影响 × 不确定性", discovery_details["排序"])
+        self.assertIn("高影响、高不确定", discovery_details["提问"])
+        self.assertIn("未知信息不补造", discovery_section)
+
+        clues_section = _markdown_section(content, "常见线索")
+        clue_header, clue_rows = _markdown_table(clues_section)
+        self.assertEqual(clue_header, ["线索", "重点核查"])
+        self.assertEqual(len(clue_rows), 6)
+        expected_clues = {
+            "自动 / 推荐 / 生成": ("数据质量", "解释"),
+            "审批 / 发布 / 删除 / 导出": ("权限", "状态", "审计"),
+            "用户信息 / 画像 / 定位": ("隐私", "授权"),
+            "同步 / 接入 / 推送": ("依赖", "接口失败"),
+            "批量 / 全量 / 实时": ("操作风险", "规模", "业务时效"),
+            "退款 / 结算 / 合同": ("规则", "法律", "不可逆"),
+        }
+        self.assertEqual({row[0] for row in clue_rows}, set(expected_clues))
+        for clue, expected_terms in expected_clues.items():
+            row = next(row for row in clue_rows if row[0] == clue)
+            for term in expected_terms:
+                self.assertIn(term, row[1])
+
+        round_section = _markdown_section(content, "每轮追问")
+        self.assertIn("每轮最多 3–5 个", round_section)
+        priorities = re.findall(
+            r"^(\d+)\. (.+)$", round_section, flags=re.MULTILINE
+        )
+        self.assertEqual(
+            priorities[:3],
+            [
+                ("1", "先问会改变通过 / 不通过的约束。"),
+                ("2", "再问会改变核心范围的约束。"),
+                ("3", "最后问只影响后续方案的约束。"),
+            ],
+        )
+        self.assertIn("不问上下文、已有材料或可选知识库已经给出的信息", round_section)
+        self.assertIn("不问页面布局、字段文案", round_section)
+
+        template_section = _markdown_section(content, "问题模板")
+        template_header, template_rows = _markdown_table(template_section)
+        self.assertEqual(template_header, ["约束类别", "问题模板"])
+        self.assertEqual(
+            {row[0] for row in template_rows},
+            {"权限", "数据", "业务规则", "状态", "依赖", "风险", "异常"},
+        )
+        self.assertTrue(
+            all(len(row) == 2 and row[1].endswith("？") for row in template_rows)
+        )
+
+        writing_section = _markdown_section(content, "写法")
+        for rule in (
+            "一个问题只确认一个事实",
+            "使用业务语言",
+            "选项不暗示未确认的事实",
+            "不要求对方理解或使用 JTBD、MVP、信息架构术语",
+            "每个问题都要对应一项缺失信息或关键约束",
+        ):
+            self.assertIn(rule, writing_section)

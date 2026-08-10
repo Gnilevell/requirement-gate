@@ -50,6 +50,16 @@
 - `examples.md`：十类验收案例、期望结论和常见误判。
 - `test_skill_contract.py`：验证结构、主文件契约、reference 关键内容及禁用表述。
 
+## 实施流程校正
+
+以下规则优先于后文 Task 2 中的手工脚手架步骤：
+
+1. 创建 Skill 前，先用新子代理在不加载 Requirement Gate 的情况下运行代表性需求判断，记录基线误判和推理偏差。
+2. 基线完成后，运行官方 `skill-creator/scripts/init_skill.py` 初始化 `requirement-gate`，资源参数只包含 `references`。
+3. `SKILL.md` 的 description 必须以 `Use when...` 开头，只描述触发场景，不复述工作流。
+4. 初始化生成的占位内容不能作为实现；静态契约测试必须先失败，再用已确认设计替换占位内容。
+5. 完成静态验证后，使用新子代理在加载 Skill 的情况下复测同类场景，比较基线结果并按实际失败收紧指令。
+
 ## Task 1：初始化版本库并保存设计基线
 
 **Files:**

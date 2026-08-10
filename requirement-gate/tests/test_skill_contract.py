@@ -676,6 +676,113 @@ class SkillContractTest(unittest.TestCase):
         )
         validate_output_templates(content)
 
+    def test_examples_cover_acceptance_cases(self) -> None:
+        content = (SKILL_DIR / "references" / "examples.md").read_text(
+            encoding="utf-8"
+        )
+        sections = _outer_markdown_sections(content)
+        expected_titles = [
+            "一句话小型搜索",
+            "虚拟形象广场提升企业工具频率",
+            "导出完整订单明细但角色与数据范围未知",
+            "普通运营查看完整身份证",
+            "知识库不可用的小型保存筛选条件",
+            "知识库资料对退款确认角色冲突",
+            "批量导出已被现有功能完整满足",
+            "门店店长每日缺货汇总替代群消息",
+            "新员工找不到最新销售材料",
+            "订单搜索与供应商合同风险预测",
+        ]
+        self.assertEqual(
+            [heading for heading, _ in sections],
+            [
+                f"案例 {number}：{title}"
+                for number, title in enumerate(expected_titles, start=1)
+            ],
+        )
+
+        cases: dict[int, dict[str, str]] = {}
+        for number, (_, section) in enumerate(sections, start=1):
+            fields = re.findall(
+                r"^- \*\*(输入|期望结论|期望行为|判断依据|禁止误判)\*\*：(.+)$",
+                section,
+                flags=re.MULTILINE,
+            )
+            self.assertEqual(len(fields), len(dict(fields)), f"案例 {number} 字段重复")
+            cases[number] = dict(fields)
+            decision_field = "期望行为" if number == 10 else "期望结论"
+            self.assertEqual(
+                set(cases[number]),
+                {"输入", decision_field, "判断依据", "禁止误判"},
+            )
+
+        expected_decisions = {
+            1: "通过",
+            2: "暂缓",
+            3: "补充信息后通过",
+            4: "不通过",
+            5: "通过",
+            6: "补充信息后通过",
+            7: "不通过",
+            8: "通过",
+            9: "通过",
+        }
+        for number, decision in expected_decisions.items():
+            self.assertEqual(cases[number]["期望结论"], decision)
+        self.assertEqual(cases[10]["期望行为"], "拆分后分别判断")
+        self.assertNotIn("期望结论", cases[10])
+        self.assertEqual(
+            set(expected_decisions.values()),
+            {"通过", "补充信息后通过", "暂缓", "不通过"},
+        )
+
+        expected_semantics = {
+            1: {
+                "判断依据": ("小型搜索",),
+                "禁止误判": ("JTBD", "MVP", "完整流程", "精确还是模糊"),
+            },
+            2: {
+                "判断依据": ("价值关键假设", "验证"),
+                "禁止误判": ("描述完整", "通过"),
+            },
+            3: {
+                "判断依据": ("权限", "数据范围"),
+                "禁止误判": ("信息少", "不通过", "文件格式", "异步方式"),
+            },
+            4: {
+                "判断依据": ("权限", "敏感数据", "硬冲突", "审核角色"),
+                "禁止误判": ("脱敏", "角色调整"),
+            },
+            5: {
+                "判断依据": ("保存筛选条件",),
+                "禁止误判": ("知识库不可用", "降低结论"),
+            },
+            6: {
+                "判断依据": ("权威规则", "负责人", "直接澄清"),
+                "禁止误判": ("自行选择",),
+            },
+            7: {
+                "判断依据": ("现有功能", "完整满足", "现有路径"),
+                "禁止误判": ("真实差异", "重新判断"),
+            },
+            8: {
+                "判断依据": ("缺货汇总", "群消息", "PM Make"),
+                "禁止误判": ("本 Skill", "完整定型"),
+            },
+            9: {
+                "判断依据": ("问题", "无方案"),
+                "禁止误判": ("无方案", "降低结论"),
+            },
+            10: {
+                "判断依据": ("订单搜索通过", "数据可得性", "价值", "验证", "暂缓"),
+                "禁止误判": ("统一", "第五结论"),
+            },
+        }
+        for number, field_expectations in expected_semantics.items():
+            for field, terms in field_expectations.items():
+                for term in terms:
+                    self.assertIn(term, cases[number][field])
+
     def test_output_templates_rejects_cross_branch_second_block(self) -> None:
         content = (SKILL_DIR / "references" / "output-templates.md").read_text(
             encoding="utf-8"

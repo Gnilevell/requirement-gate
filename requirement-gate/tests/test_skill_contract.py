@@ -202,6 +202,33 @@ def validate_evaluation_framework(content: str) -> None:
     assert not errors, "\n".join(errors)
 
 
+def validate_question_priority(content: str) -> None:
+    errors: list[str] = []
+    round_section = _markdown_section(content, "每轮追问")
+
+    labels = re.findall(r"\*\*(结论影响|核心范围)\*\*", round_section)
+    if labels != ["结论影响", "核心范围"]:
+        errors.append("question priority must put conclusion impact before core scope")
+
+    if not all(term in round_section for term in ("先过滤", "不会改变", "四种结论")):
+        errors.append("question funnel must filter questions that cannot change a decision")
+    if not all(term in round_section for term in ("同类", "不确定性")):
+        errors.append("questions in the same priority class must be sorted by uncertainty")
+    if re.search(r"每轮最多\s*5\s*个", round_section) is None:
+        errors.append("each round must allow at most five questions")
+    if re.search(
+        r"只有\s*(?:1|一)\s*个关键问题[^。；]*只问\s*(?:1|一)\s*个",
+        round_section,
+    ) is None:
+        errors.append("a single critical question must be asked alone")
+    if not all(term in round_section for term in ("后续方案", "不进入本轮")):
+        errors.append("solution-design questions must stay out of the current round")
+    if "最后问" in round_section:
+        errors.append("solution-design questions must not be a third priority class")
+
+    assert not errors, "\n".join(errors)
+
+
 class SkillContractTest(unittest.TestCase):
     def test_skill_entrypoint_contract(self) -> None:
         frontmatter, body = _skill_parts()
@@ -217,7 +244,11 @@ class SkillContractTest(unittest.TestCase):
         conclusion_line = next(line for line in body.splitlines() if "只给出" in line)
         conclusion_labels = set(re.findall(r"“([^”]+)”", conclusion_line))
         self.assertEqual(conclusion_labels, {"通过", "补充信息后通过", "暂缓", "不通过"})
-        self.assertIn("3–5", body)
+        self.assertRegex(body, r"每轮最多提出\s*5\s*个")
+        self.assertRegex(
+            body,
+            r"只有\s*(?:1|一)\s*个关键问题[^。；]*只问\s*(?:1|一)\s*个",
+        )
         self.assertIn("产品功能知识库", body)
         self.assertIn("PM Make", body)
 
@@ -301,7 +332,8 @@ class SkillContractTest(unittest.TestCase):
         for conclusion in ("通过", "补充信息后通过", "暂缓", "不通过"):
             self.assertIn(conclusion, boundary_section)
         self.assertIn("不同答案会改变上述结论", boundary_section)
-        self.assertIn("不同答案不会改变通过结论，则留给后续分析", boundary_section)
+        for term in ("不同答案", "不会改变", "四种结论", "判定结果", "留给后续分析"):
+            self.assertIn(term, boundary_section)
         self.assertIn("页面、字段", boundary_section)
         self.assertIn("不要把解决方案细节当作初筛问题", boundary_section)
         self.assertIn("搜索采用精确还是模糊", boundary_section)
@@ -318,8 +350,8 @@ class SkillContractTest(unittest.TestCase):
             [
                 ("1", "形成候选约束"),
                 ("2", "寻找证据"),
-                ("3", "排序"),
-                ("4", "提问"),
+                ("3", "过滤"),
+                ("4", "排序与提问"),
             ],
         )
         discovery_details = {title: detail for _, title, detail in discovery_steps}
@@ -327,8 +359,10 @@ class SkillContractTest(unittest.TestCase):
             self.assertIn(source, discovery_details["形成候选约束"])
         for source in ("上下文", "已有材料", "可选知识库"):
             self.assertIn(source, discovery_details["寻找证据"])
-        self.assertIn("结论影响 × 不确定性", discovery_details["排序"])
-        self.assertIn("高影响、高不确定", discovery_details["提问"])
+        for term in ("不同答案", "不会改变", "四种结论"):
+            self.assertIn(term, discovery_details["过滤"])
+        for term in ("结论影响", "核心范围", "同类", "不确定性"):
+            self.assertIn(term, discovery_details["排序与提问"])
         self.assertIn("未知信息不补造", discovery_section)
 
         clues_section = _markdown_section(content, "常见线索")
@@ -349,19 +383,8 @@ class SkillContractTest(unittest.TestCase):
             for term in expected_terms:
                 self.assertIn(term, row[1])
 
+        validate_question_priority(content)
         round_section = _markdown_section(content, "每轮追问")
-        self.assertIn("每轮最多 3–5 个", round_section)
-        priorities = re.findall(
-            r"^(\d+)\. (.+)$", round_section, flags=re.MULTILINE
-        )
-        self.assertEqual(
-            priorities[:3],
-            [
-                ("1", "先问会改变通过 / 不通过的约束。"),
-                ("2", "再问会改变核心范围的约束。"),
-                ("3", "最后问只影响后续方案的约束。"),
-            ],
-        )
         self.assertIn("不问上下文、已有材料或可选知识库已经给出的信息", round_section)
         self.assertIn("不问页面布局、字段文案", round_section)
 
@@ -385,3 +408,17 @@ class SkillContractTest(unittest.TestCase):
             "每个问题都要对应一项缺失信息或关键约束",
         ):
             self.assertIn(rule, writing_section)
+
+    def test_question_playbook_rejects_mutated_priority_order(self) -> None:
+        content = (SKILL_DIR / "references" / "question-playbook.md").read_text(
+            encoding="utf-8"
+        )
+        mutated_content = (
+            content.replace("**结论影响**", "**temporary-label**", 1)
+            .replace("**核心范围**", "**结论影响**", 1)
+            .replace("**temporary-label**", "**核心范围**", 1)
+        )
+
+        self.assertNotEqual(mutated_content, content)
+        with self.assertRaises(AssertionError):
+            validate_question_priority(mutated_content)

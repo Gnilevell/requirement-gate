@@ -17,7 +17,7 @@ description: Use when users ask whether a new product idea, feature request, or 
 6. 识别价值、重复性、政策与权限、隐私与安全、核心依赖等关键约束。遇到对应高风险约束时，按需读取 [question-playbook](references/question-playbook.md)，不要默认索取完整商业论证或后续设计细节。
 7. 只给出“通过”“补充信息后通过”“暂缓”“不通过”之一。不要向用户展示双维度分数，也不要使用其他结论标签。
 8. 需要规范表达或示例时，按需读取 [output-templates](references/output-templates.md) 或 [examples](references/examples.md)。输出结论、简要依据，以及必要时的缺失信息和问题。
-9. 每轮最多提出 3–5 个问题，而且每个问题的答案都必须可能改变结论。已有信息足以判断时，立即停止追问。
+9. 每轮最多提出 5 个；只有一个关键问题就只问一个。每个问题的答案都必须可能改变结论。已有信息足以判断时，立即停止追问。
 10. 用户补充信息后，重新执行判断并更新结论，不沿用先前假设。
 
 ## 边界与转接

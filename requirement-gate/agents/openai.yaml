@@ -1,0 +1,7 @@
+interface:
+  display_name: "Requirement Gate"
+  short_description: "判断产品需求是否合理、信息是否足以通过，并生成必要追问"
+  default_prompt: "Use $requirement-gate to assess whether this product requirement should pass and identify only the information that must be added."
+
+policy:
+  allow_implicit_invocation: true

@@ -82,34 +82,33 @@ def _markdown_section(content: str, heading: str) -> str:
     return "\n".join(lines[start:end])
 
 
-def _outer_markdown_section(content: str, heading: str) -> str:
+def _outer_markdown_sections(content: str) -> list[tuple[str, str]]:
     lines = content.splitlines()
-    marker = f"## {heading}"
     in_fence = False
-    start: int | None = None
+    starts: list[tuple[int, str]] = []
 
     for index, line in enumerate(lines):
         if line.startswith("```"):
             in_fence = not in_fence
             continue
-        if in_fence:
-            continue
-        if line == marker:
-            start = index + 1
-            continue
-        if start is not None and line.startswith("## "):
-            return "\n".join(lines[start:index])
+        if not in_fence:
+            match = re.fullmatch(r"## (.+)", line)
+            if match is not None:
+                starts.append((index, match.group(1)))
 
-    if start is None:
-        raise AssertionError(f"missing outer Markdown section: {heading}")
-    return "\n".join(lines[start:])
+    sections: list[tuple[str, str]] = []
+    for position, (start, heading) in enumerate(starts):
+        end = starts[position + 1][0] if position + 1 < len(starts) else len(lines)
+        sections.append((heading, "\n".join(lines[start + 1 : end])))
+    return sections
 
 
-def _fenced_markdown(section: str) -> str:
-    match = re.search(r"```md\n(.*?)\n```", section, flags=re.DOTALL)
-    if match is None:
-        raise AssertionError("section must contain a fenced Markdown template")
-    return match.group(1)
+def _fenced_markdown_blocks(section: str) -> list[str]:
+    return re.findall(
+        r"^```md\n(.*?)^```$",
+        section,
+        flags=re.MULTILINE | re.DOTALL,
+    )
 
 
 def _markdown_table(section: str) -> tuple[list[str], list[list[str]]]:
@@ -255,6 +254,157 @@ def validate_question_priority(content: str) -> None:
         errors.append("solution-design questions must stay out of the current round")
     if "最后问" in round_section:
         errors.append("solution-design questions must not be a third priority class")
+
+    assert not errors, "\n".join(errors)
+
+
+def validate_output_templates(content: str) -> None:
+    errors: list[str] = []
+    outer_sections = _outer_markdown_sections(content)
+    outer_headings = [heading for heading, _ in outer_sections]
+    expected_outer_headings = [
+        "输出原则",
+        "固定核心",
+        "通过模板",
+        "补充信息后通过模板",
+        "暂缓模板",
+        "不通过模板",
+        "参考依据",
+    ]
+    if outer_headings != expected_outer_headings:
+        errors.append(f"outer headings must be {expected_outer_headings!r}")
+    if len(outer_headings) != len(set(outer_headings)):
+        errors.append("outer headings must be unique")
+
+    sections = {heading: section for heading, section in outer_sections}
+    template_names = expected_outer_headings[1:]
+    templates: dict[str, str] = {}
+    for name in template_names:
+        section = sections.get(name)
+        if section is None:
+            errors.append(f"missing template section: {name}")
+            continue
+        blocks = _fenced_markdown_blocks(section)
+        if len(blocks) != 1:
+            errors.append(f"{name} must contain exactly one fenced md block")
+            continue
+        templates[name] = blocks[0]
+
+    expected_user_headings = {
+        "固定核心": ["需求评估结论", "需求理解", "判断依据"],
+        "通过模板": ["后续分析重点"],
+        "补充信息后通过模板": ["缺失信息", "通过前需补充"],
+        "暂缓模板": ["待验证假设", "建议验证方式", "通过条件", "验证结果可能影响"],
+        "不通过模板": ["不通过原因", "判断证据", "可调整方向"],
+        "参考依据": [],
+    }
+    branch_headings = {
+        heading
+        for name, headings in expected_user_headings.items()
+        if name not in ("固定核心", "参考依据")
+        for heading in headings
+    }
+    for name, expected in expected_user_headings.items():
+        template = templates.get(name)
+        if template is None:
+            continue
+        actual = re.findall(r"^## (.+)$", template, flags=re.MULTILINE)
+        if actual != expected:
+            errors.append(f"{name} user headings must be {expected!r}")
+        if name not in ("固定核心", "参考依据"):
+            foreign = (set(actual) & branch_headings) - set(expected)
+            if foreign:
+                errors.append(f"{name} contains headings from another branch: {foreign!r}")
+
+    principles = sections.get("输出原则", "")
+    for rule in (
+        "先固定核心",
+        "按结论选择一个展开模板",
+        "不要输出空章节",
+        "用户先看到唯一结论",
+        "不展示双维度评分",
+    ):
+        if rule not in principles:
+            errors.append(f"missing output principle: {rule}")
+
+    core_section = sections.get("固定核心", "")
+    for rule in (
+        "每次先使用三个固定标题",
+        "再只追加与当前结论对应的一个分支",
+        "影响结论的判断逻辑",
+        "不重复资料细节",
+    ):
+        if rule not in core_section:
+            errors.append(f"missing fixed-core responsibility: {rule}")
+    if re.search(r"判断依据[^\n]*1\s*[–-]\s*2\s*个要点", core_section) is None:
+        errors.append("判断依据 must use 1–2 points")
+    if re.search(r"需求理解[^\n]*1\s*[–-]\s*2\s*句", core_section) is None:
+        errors.append("需求理解 must use 1–2 sentences")
+    if re.search(r"推测[^。\n]*(?:标明|标注)", core_section) is None:
+        errors.append("inferences must be labeled")
+
+    core_template = templates.get("固定核心")
+    if core_template is not None:
+        conclusion = _markdown_section(core_template, "需求评估结论")
+        options = re.findall(r"`(通过|补充信息后通过|暂缓|不通过)`", conclusion)
+        if options != ["通过", "补充信息后通过", "暂缓", "不通过"]:
+            errors.append("conclusion placeholder must contain exactly four decisions")
+
+    passed = sections.get("通过模板", "")
+    for rule in (
+        "不影响当前通过",
+        "不再追问影响通过的问题",
+        "仅在确实存在",
+        "没有重点时省略整个章节",
+    ):
+        if rule not in passed:
+            errors.append(f"missing passed-template rule: {rule}")
+
+    conditional = sections.get("补充信息后通过模板", "")
+    if re.search(r"问题最多\s*5\s*个", conditional) is None:
+        errors.append("conditional questions must be limited to five")
+    if re.search(
+        r"只有\s*(?:1|一)\s*个关键问题[^。；]*只问\s*(?:1|一)\s*个",
+        conditional,
+    ) is None:
+        errors.append("a single critical question must be asked alone")
+
+    rejected = sections.get("不通过模板", "")
+    for rule in (
+        "不满足哪项通过条件",
+        "命中哪类硬风险",
+        "只列支持该判断的已确认事实或资料来源",
+        "不重复原因解释",
+    ):
+        if rule not in rejected:
+            errors.append(f"missing rejected-template responsibility: {rule}")
+
+    references = sections.get("参考依据", "")
+    for rule in (
+        "已有材料",
+        "知识库",
+        "实际影响结论",
+        "才显示",
+        "未使用知识库",
+        "有助于理解评估范围",
+        "不因未使用降低结论",
+    ):
+        if rule not in references:
+            errors.append(f"missing reference rule: {rule}")
+
+    for forbidden in (
+        "当前缺口",
+        "准入",
+        "排期",
+        "立项",
+        "是否开发",
+        "是否上线",
+        "开发承诺",
+        "TODO",
+        "TBD",
+    ):
+        if forbidden in content:
+            errors.append(f"forbidden output-template term: {forbidden}")
 
     assert not errors, "\n".join(errors)
 
@@ -524,81 +674,34 @@ class SkillContractTest(unittest.TestCase):
         content = (SKILL_DIR / "references" / "output-templates.md").read_text(
             encoding="utf-8"
         )
+        validate_output_templates(content)
 
-        principles = _outer_markdown_section(content, "输出原则")
-        for rule in (
-            "先固定核心",
-            "按结论选择一个展开模板",
-            "不要输出空章节",
-            "用户先看到唯一结论",
-            "不展示双维度评分",
-        ):
-            self.assertIn(rule, principles)
-
-        core_section = _outer_markdown_section(content, "固定核心")
-        core_template = _fenced_markdown(core_section)
-        self.assertEqual(
-            re.findall(r"^## (.+)$", core_template, flags=re.MULTILINE),
-            ["需求评估结论", "需求理解", "判断依据"],
+    def test_output_templates_rejects_cross_branch_second_block(self) -> None:
+        content = (SKILL_DIR / "references" / "output-templates.md").read_text(
+            encoding="utf-8"
         )
-        self.assertRegex(core_section, r"1\s*[–-]\s*2\s*句")
-        self.assertRegex(core_section, r"推测[^。\n]*(?:标明|标注)")
-        conclusion = _markdown_section(core_template, "需求评估结论")
-        self.assertEqual(
-            re.findall(r"`(通过|补充信息后通过|暂缓|不通过)`", conclusion),
-            ["通过", "补充信息后通过", "暂缓", "不通过"],
+        mutated_content = content.replace(
+            "## 补充信息后通过模板",
+            "```md\n## 不通过原因\n\n- [来自其他分支的标题]\n```\n\n## 补充信息后通过模板",
+            1,
         )
 
-        expected_headings = {
-            "通过模板": ["后续分析重点"],
-            "补充信息后通过模板": ["缺失信息", "通过前需补充"],
-            "暂缓模板": ["待验证假设", "建议验证方式", "通过条件", "验证结果可能影响"],
-            "不通过模板": ["不通过原因", "判断证据", "可调整方向"],
-        }
-        sections: dict[str, str] = {}
-        for name, headings in expected_headings.items():
-            section = _outer_markdown_section(content, name)
-            sections[name] = section
-            template = _fenced_markdown(section)
-            self.assertEqual(
-                re.findall(r"^## (.+)$", template, flags=re.MULTILINE), headings
-            )
-            self.assertNotIn("## 需求理解", template)
+        self.assertNotEqual(mutated_content, content)
+        with self.assertRaises(AssertionError):
+            validate_output_templates(mutated_content)
 
-        passed = sections["通过模板"]
-        self.assertIn("不影响当前通过", passed)
-        self.assertIn("不再追问影响通过的问题", passed)
-        conditional = sections["补充信息后通过模板"]
-        self.assertRegex(conditional, r"问题最多\s*5\s*个")
-        self.assertRegex(
-            conditional,
-            r"只有\s*(?:1|一)\s*个关键问题[^。；]*只问\s*(?:1|一)\s*个",
+    def test_output_templates_rejects_duplicate_outer_section(self) -> None:
+        content = (SKILL_DIR / "references" / "output-templates.md").read_text(
+            encoding="utf-8"
+        )
+        mutated_content = (
+            content
+            + "\n\n## 通过模板\n\n```md\n## 后续分析重点\n\n"
+            + "- [重复分支内容]\n```\n"
         )
 
-        references = _outer_markdown_section(content, "参考依据规则")
-        for rule in (
-            "已有材料",
-            "知识库",
-            "实际影响结论",
-            "才显示",
-            "未使用知识库",
-            "有助于理解评估范围",
-            "不因未使用降低结论",
-        ):
-            self.assertIn(rule, references)
-
-        for forbidden in (
-            "当前缺口",
-            "准入",
-            "排期",
-            "立项",
-            "是否开发",
-            "是否上线",
-            "开发承诺",
-            "TODO",
-            "TBD",
-        ):
-            self.assertNotIn(forbidden, content)
+        with self.assertRaises(AssertionError):
+            validate_output_templates(mutated_content)
 
     def test_question_playbook_rejects_mutated_priority_order(self) -> None:
         content = (SKILL_DIR / "references" / "question-playbook.md").read_text(

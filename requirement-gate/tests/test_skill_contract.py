@@ -4,13 +4,21 @@ from pathlib import Path
 
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
-EVALUATION_DIMENSIONS = {
-    "问题与目标",
-    "用户与场景",
-    "价值与必要性",
-    "方案匹配度",
-    "范围与影响",
-    "关键约束与风险",
+EVALUATION_DIMENSION_KEYWORDS = {
+    "问题与目标": (("问题",), ("目标",)),
+    "用户与场景": (("用户",), ("场景",)),
+    "价值与必要性": (("价值",), ("因果",)),
+    "方案匹配度": (("方案",), ("无方案", "冲突")),
+    "范围与影响": (("核心变化",), ("主要对象",)),
+    "关键约束与风险": (("权限", "数据"), ("待验证",)),
+}
+HARD_REJECTION_KEYWORDS = {
+    "不可调整规则": ("不可调整", "规则"),
+    "核心能力不可得": ("核心能力", "不可获得"),
+    "问题不存在": ("问题", "不存在"),
+    "现有功能完整满足": ("现有功能", "完整满足"),
+    "方案目标不可调整矛盾": ("方案", "目标", "不可调整", "矛盾"),
+    "不可规避负面影响": ("不可规避", "负面影响"),
 }
 
 
@@ -95,9 +103,26 @@ def validate_evaluation_framework(content: str) -> None:
     if header != expected_header:
         errors.append(f"six-dimension table header must be {expected_header!r}")
 
+    for row in rows:
+        if len(row) != 3:
+            errors.append(f"six-dimension table row must have exactly 3 columns: {row!r}")
+
     dimensions = {row[0] for row in rows if row}
-    if len(rows) != len(EVALUATION_DIMENSIONS) or dimensions != EVALUATION_DIMENSIONS:
+    expected_dimensions = set(EVALUATION_DIMENSION_KEYWORDS)
+    if len(rows) != len(expected_dimensions) or dimensions != expected_dimensions:
         errors.append("six-dimension table must contain exactly the six required dimensions")
+
+    rows_by_dimension = {row[0]: row for row in rows if len(row) == 3}
+    for dimension, column_keywords in EVALUATION_DIMENSION_KEYWORDS.items():
+        row = rows_by_dimension.get(dimension)
+        if row is None:
+            continue
+        for column, value, keywords in zip(expected_header[1:], row[1:], column_keywords):
+            if not value:
+                errors.append(f"{dimension} {column} must not be empty")
+            for keyword in keywords:
+                if keyword not in value:
+                    errors.append(f"{dimension} {column} is missing keyword: {keyword}")
 
     constraint_rules = (
         "标为待验证只代表已识别",
@@ -125,6 +150,34 @@ def validate_evaluation_framework(content: str) -> None:
     ]
     if decisions != expected_decisions:
         errors.append(f"decision order must be {expected_decisions!r}")
+
+    hard_rejection_section = _markdown_section(content, "硬性不通过条件")
+    if "明确证据" not in hard_rejection_section:
+        errors.append("hard-rejection rules must require explicit evidence")
+
+    hard_rejection_rules = [
+        line[2:].strip()
+        for line in hard_rejection_section.splitlines()
+        if line.startswith("- ")
+    ]
+    matched_categories: list[str] = []
+    for rule in hard_rejection_rules:
+        matches = [
+            category
+            for category, keywords in HARD_REJECTION_KEYWORDS.items()
+            if all(keyword in rule for keyword in keywords)
+        ]
+        if len(matches) != 1:
+            errors.append(f"hard-rejection rule must match one category: {rule!r}")
+        else:
+            matched_categories.append(matches[0])
+
+    expected_categories = set(HARD_REJECTION_KEYWORDS)
+    if (
+        len(hard_rejection_rules) != len(expected_categories)
+        or set(matched_categories) != expected_categories
+    ):
+        errors.append("hard-rejection rules must cover exactly the six required categories")
 
     verification_section = _markdown_section(content, "可验证性检查")
     assert "可观察" in verification_section
@@ -213,3 +266,28 @@ class SkillContractTest(unittest.TestCase):
         self.assertNotEqual(mutated_content, content)
         with self.assertRaises(AssertionError):
             validate_evaluation_framework(mutated_content)
+
+    def test_evaluation_framework_rejects_missing_semantics(self) -> None:
+        content = (SKILL_DIR / "references" / "evaluation-framework.md").read_text(
+            encoding="utf-8"
+        )
+        mutations = {
+            "empty dimension semantics": re.sub(
+                r"^\| 价值与必要性 \|.*$",
+                "| 价值与必要性 |  |  |",
+                content,
+                count=1,
+                flags=re.MULTILINE,
+            ),
+            "empty hard-rejection rules": content.replace(
+                _markdown_section(content, "硬性不通过条件"),
+                "",
+                1,
+            ),
+        }
+
+        for mutation, mutated_content in mutations.items():
+            with self.subTest(mutation=mutation):
+                self.assertNotEqual(mutated_content, content)
+                with self.assertRaises(AssertionError):
+                    validate_evaluation_framework(mutated_content)

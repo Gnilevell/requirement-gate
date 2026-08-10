@@ -82,6 +82,36 @@ def _markdown_section(content: str, heading: str) -> str:
     return "\n".join(lines[start:end])
 
 
+def _outer_markdown_section(content: str, heading: str) -> str:
+    lines = content.splitlines()
+    marker = f"## {heading}"
+    in_fence = False
+    start: int | None = None
+
+    for index, line in enumerate(lines):
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if line == marker:
+            start = index + 1
+            continue
+        if start is not None and line.startswith("## "):
+            return "\n".join(lines[start:index])
+
+    if start is None:
+        raise AssertionError(f"missing outer Markdown section: {heading}")
+    return "\n".join(lines[start:])
+
+
+def _fenced_markdown(section: str) -> str:
+    match = re.search(r"```md\n(.*?)\n```", section, flags=re.DOTALL)
+    if match is None:
+        raise AssertionError("section must contain a fenced Markdown template")
+    return match.group(1)
+
+
 def _markdown_table(section: str) -> tuple[list[str], list[list[str]]]:
     table_lines = [
         line.strip() for line in section.splitlines() if line.strip().startswith("|")
@@ -489,6 +519,86 @@ class SkillContractTest(unittest.TestCase):
         self.assertIn("已有功能完整满足", decision_section)
         self.assertIn("新增需求判为不通过", decision_section)
         self.assertIn("现有路径", decision_section)
+
+    def test_output_templates_contract(self) -> None:
+        content = (SKILL_DIR / "references" / "output-templates.md").read_text(
+            encoding="utf-8"
+        )
+
+        principles = _outer_markdown_section(content, "输出原则")
+        for rule in (
+            "先固定核心",
+            "按结论选择一个展开模板",
+            "不要输出空章节",
+            "用户先看到唯一结论",
+            "不展示双维度评分",
+        ):
+            self.assertIn(rule, principles)
+
+        core_section = _outer_markdown_section(content, "固定核心")
+        core_template = _fenced_markdown(core_section)
+        self.assertEqual(
+            re.findall(r"^## (.+)$", core_template, flags=re.MULTILINE),
+            ["需求评估结论", "需求理解", "判断依据"],
+        )
+        self.assertRegex(core_section, r"1\s*[–-]\s*2\s*句")
+        self.assertRegex(core_section, r"推测[^。\n]*(?:标明|标注)")
+        conclusion = _markdown_section(core_template, "需求评估结论")
+        self.assertEqual(
+            re.findall(r"`(通过|补充信息后通过|暂缓|不通过)`", conclusion),
+            ["通过", "补充信息后通过", "暂缓", "不通过"],
+        )
+
+        expected_headings = {
+            "通过模板": ["后续分析重点"],
+            "补充信息后通过模板": ["缺失信息", "通过前需补充"],
+            "暂缓模板": ["待验证假设", "建议验证方式", "通过条件", "验证结果可能影响"],
+            "不通过模板": ["不通过原因", "判断证据", "可调整方向"],
+        }
+        sections: dict[str, str] = {}
+        for name, headings in expected_headings.items():
+            section = _outer_markdown_section(content, name)
+            sections[name] = section
+            template = _fenced_markdown(section)
+            self.assertEqual(
+                re.findall(r"^## (.+)$", template, flags=re.MULTILINE), headings
+            )
+            self.assertNotIn("## 需求理解", template)
+
+        passed = sections["通过模板"]
+        self.assertIn("不影响当前通过", passed)
+        self.assertIn("不再追问影响通过的问题", passed)
+        conditional = sections["补充信息后通过模板"]
+        self.assertRegex(conditional, r"问题最多\s*5\s*个")
+        self.assertRegex(
+            conditional,
+            r"只有\s*(?:1|一)\s*个关键问题[^。；]*只问\s*(?:1|一)\s*个",
+        )
+
+        references = _outer_markdown_section(content, "参考依据规则")
+        for rule in (
+            "已有材料",
+            "知识库",
+            "实际影响结论",
+            "才显示",
+            "未使用知识库",
+            "有助于理解评估范围",
+            "不因未使用降低结论",
+        ):
+            self.assertIn(rule, references)
+
+        for forbidden in (
+            "当前缺口",
+            "准入",
+            "排期",
+            "立项",
+            "是否开发",
+            "是否上线",
+            "开发承诺",
+            "TODO",
+            "TBD",
+        ):
+            self.assertNotIn(forbidden, content)
 
     def test_question_playbook_rejects_mutated_priority_order(self) -> None:
         content = (SKILL_DIR / "references" / "question-playbook.md").read_text(

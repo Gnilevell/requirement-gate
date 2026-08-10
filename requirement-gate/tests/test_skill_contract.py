@@ -4,6 +4,14 @@ from pathlib import Path
 
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
+EVALUATION_DIMENSIONS = {
+    "问题与目标",
+    "用户与场景",
+    "价值与必要性",
+    "方案匹配度",
+    "范围与影响",
+    "关键约束与风险",
+}
 
 
 def _parse_flat_yaml(block: str) -> dict[str, str]:
@@ -49,6 +57,96 @@ def _parse_metadata(content: str) -> dict[str, dict[str, object]]:
         metadata[section][key] = value
 
     return metadata
+
+
+def _markdown_section(content: str, heading: str) -> str:
+    lines = content.splitlines()
+    marker = f"## {heading}"
+    try:
+        start = lines.index(marker) + 1
+    except ValueError as error:
+        raise AssertionError(f"missing Markdown section: {heading}") from error
+
+    end = next(
+        (index for index in range(start, len(lines)) if lines[index].startswith("## ")),
+        len(lines),
+    )
+    return "\n".join(lines[start:end])
+
+
+def _markdown_table(section: str) -> tuple[list[str], list[list[str]]]:
+    table_lines = [
+        line.strip() for line in section.splitlines() if line.strip().startswith("|")
+    ]
+    assert len(table_lines) >= 3, "section must contain a Markdown table"
+    cells = [
+        [cell.strip() for cell in line.strip("|").split("|")] for line in table_lines
+    ]
+    assert all(cell == "---" for cell in cells[1]), "invalid Markdown table divider"
+    return cells[0], cells[2:]
+
+
+def validate_evaluation_framework(content: str) -> None:
+    errors: list[str] = []
+    dimensions_section = _markdown_section(content, "六维评估")
+    header, rows = _markdown_table(dimensions_section)
+
+    expected_header = ["维度", "判断内容", "最低判断要求"]
+    if header != expected_header:
+        errors.append(f"six-dimension table header must be {expected_header!r}")
+
+    dimensions = {row[0] for row in rows if row}
+    if len(rows) != len(EVALUATION_DIMENSIONS) or dimensions != EVALUATION_DIMENSIONS:
+        errors.append("six-dimension table must contain exactly the six required dimensions")
+
+    constraint_rules = (
+        "标为待验证只代表已识别",
+        "若该约束的结果会影响结论",
+        "可直接询问提出者或从已有材料获得",
+        "补充信息后通过",
+        "需要研究、实验或外部验证",
+        "暂缓",
+    )
+    for rule in constraint_rules:
+        if rule not in dimensions_section:
+            errors.append(f"critical-constraint routing is missing: {rule}")
+
+    decision_section = _markdown_section(content, "结论与判定顺序")
+    decisions = re.findall(
+        r"^(\d+)\. \*\*[^*]+ → (不通过|暂缓|补充信息后通过|通过)\*\*",
+        decision_section,
+        flags=re.MULTILINE,
+    )
+    expected_decisions = [
+        ("1", "不通过"),
+        ("2", "暂缓"),
+        ("3", "补充信息后通过"),
+        ("4", "通过"),
+    ]
+    if decisions != expected_decisions:
+        errors.append(f"decision order must be {expected_decisions!r}")
+
+    verification_section = _markdown_section(content, "可验证性检查")
+    assert "可观察" in verification_section
+    assert "待验证假设" in verification_section
+
+    depth_section = _markdown_section(content, "自适应深度")
+    for depth in (
+        "已有产品的小型功能或优化",
+        "中型功能",
+        "新产品/新业务/大型需求",
+    ):
+        assert depth in depth_section
+
+    guardrails_section = _markdown_section(content, "防误判规则")
+    for guardrail in (
+        "信息少不能单独作为不通过理由",
+        "无方案不降低结论",
+        "知识库未找到不代表不存在",
+    ):
+        assert guardrail in guardrails_section
+
+    assert not errors, "\n".join(errors)
 
 
 class SkillContractTest(unittest.TestCase):
@@ -104,35 +202,14 @@ class SkillContractTest(unittest.TestCase):
         content = (SKILL_DIR / "references" / "evaluation-framework.md").read_text(
             encoding="utf-8"
         )
+        validate_evaluation_framework(content)
 
-        for dimension in (
-            "问题与目标",
-            "用户与场景",
-            "价值与必要性",
-            "方案匹配度",
-            "范围与影响",
-            "关键约束与风险",
-        ):
-            self.assertIn(dimension, content)
-
-        self.assertIn("可验证性检查", content)
-        for depth in (
-            "已有产品的小型功能或优化",
-            "中型功能",
-            "新产品/新业务/大型需求",
-        ):
-            self.assertIn(depth, content)
-
-        decision_rules = (
-            "明确硬风险 → 不通过",
-            "需要研究、实验或外部验证的关键假设 → 暂缓",
-            "可直接补充的重要信息 → 补充信息后通过",
-            "满足最低标准 → 通过",
+    def test_evaluation_framework_rejects_mutated_decision_order(self) -> None:
+        content = (SKILL_DIR / "references" / "evaluation-framework.md").read_text(
+            encoding="utf-8"
         )
-        positions = [content.index(rule) for rule in decision_rules]
-        self.assertEqual(positions, sorted(positions), "判定规则必须按优先级排列")
+        mutated_content = content.replace("→ 暂缓", "→ 通过", 1)
 
-        self.assertIn("信息少不能单独作为不通过理由", content)
-        self.assertIn("无方案不降低结论", content)
-        self.assertIn("知识库未找到不代表不存在", content)
-        self.assertIn("不通过只允许基于明确证据", content)
+        self.assertNotEqual(mutated_content, content)
+        with self.assertRaises(AssertionError):
+            validate_evaluation_framework(mutated_content)
